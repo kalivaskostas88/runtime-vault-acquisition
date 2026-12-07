@@ -18,6 +18,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq ffmpeg
+          fi
           command -v ffmpeg
           command -v ffprobe
           python -m pip install --disable-pip-version-check Pillow==11.3.0
@@ -83,8 +87,8 @@ jobs:
               sheets(ps,[window['start']+j/4 for j in range(len(ps))],f'focus_{i}')
           meta={'source_page':'https://commons.wikimedia.org/wiki/File:Glass_blowing_forming_the_body,_part2.webm','source_url':'https://upload.wikimedia.org/wikipedia/commons/0/07/Glass_blowing_forming_the_body%2C_part2.webm','creator':'Sounds of Changes; Konrad Gutkowski / Jonathan Nicolai','license':'CC BY 3.0 on Commons; source permission field also lists CC BY 4.0','license_url':'https://creativecommons.org/licenses/by/3.0/','changes':'scaled sampled frames assembled as contact sheets; no complete AV review','sha256':digest(w/'source.webm'),'size_bytes':(w/'source.webm').stat().st_size,'duration_seconds':duration,'streams':[{k:s.get(k) for k in ['codec_type','codec_name','width','height','duration','sample_rate','channels']} for s in probe['streams']],'audio_wav_sha256':digest(w/'audio.wav'),'overview_frame_count':len(frames),'focus_windows':windows,'frames':records,'timing':'nominal sample times; not frame-exact presentation timestamp certification','decode_check':'PASS','review_status':'NOT_REVIEWED'}
           (out/'metadata.json').write_text(json.dumps(meta,indent=2))
-          (out/'ATTRIBUTION.txt').write_text('Sounds of Changes — Konrad Gutkowski / Jonathan Nicolai, Glass-blowing II: forming the body. Source: '+meta['source_page']+' . CC BY 3.0: '+meta['license_url']+' . Derivatives: scaled sample-frame contact sheets; no endorsement implied.\\n')
-          (out/'SHA256SUMS').write_text(''.join(f'{digest(p)}  {p.name}\\n' for p in sorted(out.iterdir()) if p.is_file()))
+          (out/'ATTRIBUTION.txt').write_text('Sounds of Changes — Konrad Gutkowski / Jonathan Nicolai, Glass-blowing II: forming the body. Source: '+meta['source_page']+' . CC BY 3.0: '+meta['license_url']+' . Derivatives: scaled sample-frame contact sheets; no endorsement implied.\n')
+          (out/'SHA256SUMS').write_text(''.join(f'{digest(p)}  {p.name}\n' for p in sorted(out.iterdir()) if p.is_file()))
           print(json.dumps({k:v for k,v in meta.items() if k!='frames'},indent=2))
           print('Derived frames:',len(records))
           PY

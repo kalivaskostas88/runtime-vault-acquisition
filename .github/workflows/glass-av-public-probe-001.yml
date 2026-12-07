@@ -1,0 +1,96 @@
+name: Public CC glass audiovisual evidence probe 001
+on:
+  push:
+    branches: [glass-av-public-probe-001]
+    paths:
+      - '.github/workflows/glass-av-public-probe-001.yml'
+permissions:
+  contents: write
+jobs:
+  evidence:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - name: Acquire only public licensed source and derive compact evidence
+        shell: bash
+        run: |
+          set -euo pipefail
+          command -v ffmpeg
+          command -v ffprobe
+          python -m pip install --disable-pip-version-check Pillow==11.3.0
+          W="$(mktemp -d)"
+          export W
+          export OUT="public_cc_evidence/glass_body_part2"
+          mkdir -p "$OUT" "$W/overview"
+          curl --fail --location --retry 1 --max-time 100 --max-filesize 30000000 --user-agent 'OpenGlassEducationalEvidence/1.0' 'https://upload.wikimedia.org/wikipedia/commons/0/07/Glass_blowing_forming_the_body%2C_part2.webm' -o "$W/source.webm"
+          ffprobe -v error -show_format -show_streams -of json "$W/source.webm" > "$W/probe.json"
+          python - <<'PY'
+          import json,os
+          p=json.load(open(os.environ['W']+'/probe.json'))
+          d=float(p['format']['duration'])
+          assert 90<d<98, d
+          assert any(s['codec_type']=='video' and s['width']==1920 and s['height']==1080 for s in p['streams'])
+          PY
+          ffmpeg -v error -xerror -i "$W/source.webm" -map 0:v:0 -f null -
+          ffmpeg -v error -xerror -i "$W/source.webm" -map 0:a:0 -ac 1 -ar 16000 "$W/audio.wav"
+          ffmpeg -v error -xerror -i "$W/source.webm" -vf 'fps=1:start_time=0,scale=480:-2' -q:v 3 "$W/overview/f_%04d.jpg"
+          python - <<'PY'
+          import hashlib,json,os,subprocess
+          from pathlib import Path
+          from PIL import Image,ImageDraw,ImageChops,ImageStat
+          w=Path(os.environ['W']); out=Path(os.environ['OUT'])
+          def digest(p):
+              h=hashlib.sha256()
+              with open(p,'rb') as f:
+                  for b in iter(lambda:f.read(1048576),b''): h.update(b)
+              return h.hexdigest()
+          probe=json.loads((w/'probe.json').read_text())
+          duration=float(probe['format']['duration'])
+          frames=sorted((w/'overview').glob('f_*.jpg'))
+          assert abs(len(frames)-duration)<2
+          records=[]
+          def sheets(paths,times,prefix):
+              assert len(paths)==len(times)
+              for start in range(0,len(paths),16):
+                  im=Image.new('RGB',(1440,4*228),'#141414'); draw=ImageDraw.Draw(im)
+                  name=f'{prefix}_{start//16:02d}.jpg'
+                  for i,(p,t) in enumerate(zip(paths[start:start+16],times[start:start+16])):
+                      x=i%4*360; y=i//4*228
+                      with Image.open(p) as frame:
+                          frame.thumbnail((360,202))
+                          im.paste(frame,(x,y))
+                      draw.text((x+4,y+205),f'{t:.2f} s nominal',fill='white')
+                      records.append({'sheet':name,'cell':i+1,'nominal_seconds':t,'extracted_frame_sha256':digest(p)})
+                  im.save(out/name,quality=88)
+          sheets(frames,list(range(len(frames))),'overview')
+          gray=[]
+          for p in frames:
+              with Image.open(p) as im: gray.append(im.convert('L').resize((160,90)))
+          scores=[(ImageStat.Stat(ImageChops.difference(gray[i-1],gray[i])).mean[0],i) for i in range(1,len(gray))]
+          windows=[]
+          for score,i in sorted(scores,reverse=True):
+              start=max(0,min(i-2,int(duration)-4))
+              if any(abs(start-v['start'])<5 for v in windows): continue
+              windows.append({'start':start,'end':start+4,'score':score,'reason':'image change heuristic, not verified craft motion'})
+              if len(windows)==4: break
+          for i,window in enumerate(sorted(windows,key=lambda x:x['start'])):
+              d=w/f'focus_{i}';d.mkdir()
+              subprocess.run(['ffmpeg','-v','error','-xerror','-ss',str(window['start']),'-i',str(w/'source.webm'),'-t','4','-vf','fps=4,scale=480:-2','-q:v','3',str(d/'f_%04d.jpg')],check=True)
+              ps=sorted(d.glob('*.jpg'));assert ps
+              sheets(ps,[window['start']+j/4 for j in range(len(ps))],f'focus_{i}')
+          meta={'source_page':'https://commons.wikimedia.org/wiki/File:Glass_blowing_forming_the_body,_part2.webm','source_url':'https://upload.wikimedia.org/wikipedia/commons/0/07/Glass_blowing_forming_the_body%2C_part2.webm','creator':'Sounds of Changes; Konrad Gutkowski / Jonathan Nicolai','license':'CC BY 3.0 on Commons; source permission field also lists CC BY 4.0','license_url':'https://creativecommons.org/licenses/by/3.0/','changes':'scaled sampled frames assembled as contact sheets; no complete AV review','sha256':digest(w/'source.webm'),'size_bytes':(w/'source.webm').stat().st_size,'duration_seconds':duration,'streams':[{k:s.get(k) for k in ['codec_type','codec_name','width','height','duration','sample_rate','channels']} for s in probe['streams']],'audio_wav_sha256':digest(w/'audio.wav'),'overview_frame_count':len(frames),'focus_windows':windows,'frames':records,'timing':'nominal sample times; not frame-exact presentation timestamp certification','decode_check':'PASS','review_status':'NOT_REVIEWED'}
+          (out/'metadata.json').write_text(json.dumps(meta,indent=2))
+          (out/'ATTRIBUTION.txt').write_text('Sounds of Changes — Konrad Gutkowski / Jonathan Nicolai, Glass-blowing II: forming the body. Source: '+meta['source_page']+' . CC BY 3.0: '+meta['license_url']+' . Derivatives: scaled sample-frame contact sheets; no endorsement implied.\\n')
+          (out/'SHA256SUMS').write_text(''.join(f'{digest(p)}  {p.name}\\n' for p in sorted(out.iterdir()) if p.is_file()))
+          print(json.dumps({k:v for k,v in meta.items() if k!='frames'},indent=2))
+          print('Derived frames:',len(records))
+          PY
+          (cd "$OUT" && sha256sum -c SHA256SUMS)
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "$OUT"
+          git commit -m "Preserve public CC source sample evidence"
+          git push origin HEAD:glass-av-public-probe-001
